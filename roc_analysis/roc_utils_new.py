@@ -213,6 +213,18 @@ def process_nwb_tables(nwb_file, apply_artifact_correction=True):
     # Use index as new column named "neuron_id", then reset
     #units.reset_index(drop=True, inplace=True)
 
+    # Per-trial context (Axel Bisi, 2026-10-04): a trial in a fixed ~3 s ITI sequence (gap to the previous or next trial
+    # 3.0 +- 0.3 s) is passive; otherwise the context column decides (unlabelled trials of a session that has labels are
+    # active, e.g. the training block of MH062_20260113_125836, which used to fall into passive_pre / passive_post).
+    _order = np.argsort(trials['start_time'].to_numpy(), kind='stable')
+    _st = trials['start_time'].to_numpy()[_order]
+    _dp, _dn = np.r_[np.inf, np.diff(_st)], np.r_[np.diff(_st), np.inf]
+    _fixed = np.empty(len(trials), bool)
+    _fixed[_order] = (np.abs(_dp - 3.0) < 0.3) | (np.abs(_dn - 3.0) < 0.3)
+    _lab = trials['context'].astype(str).to_numpy()
+    if (_lab == 'passive').any() or (_lab == 'active').any():
+        trials['context'] = np.where(_fixed | (_lab == 'passive'), 'passive', 'active')
+
     # If context is only NaNs, set to 'active' for all trials
     if trials['context'].isnull().all():
         trials['context'] = 'active'
