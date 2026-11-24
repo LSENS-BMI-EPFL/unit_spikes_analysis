@@ -33,6 +33,8 @@ merge_passive:    false                   # "passive" | "active" | "both"
 modality:  "whisker_auditory"   # "whisker" | "auditory" | "whisker_auditory"
 reward_filter: "combined"  # "R+" | "R-" | "combined"
 unit_quality_label: ["good", "mua"]  # "good" | "both" for good+mua
+stable_only: true          # keep only stable units (coverage/presence/drift, build_feature_matrix.stable_unit_mask)
+learning_categories: ["good", "moderate"]   # reference-sheet learning_category kept; "all" = every mouse
 
 
 # ── PSTH time windows ─────────────────────────────────────────────────────────

@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -308,7 +309,8 @@ def build_roc_categories(method_dir: Path, unit_ids, roc_root: Path = DEFAULT_RO
 
 
 META_METHOD = "contiguous"   # default metaclustering (user, 2026-09-27): contiguity-constrained agglomerative
-META_CUT = 0.40              # default distance threshold (1 - Pearson r) for the contiguous metaclustering
+META_CUT = float(os.environ.get("RASTERMAP_META_CUT", 0.40))   # default distance threshold (1 - Pearson r)
+                             # for the contiguous metaclustering; env override (v2 runs: 0.30, user 2026-11-24)
 
 
 def _cluster_means(method_dir: Path):

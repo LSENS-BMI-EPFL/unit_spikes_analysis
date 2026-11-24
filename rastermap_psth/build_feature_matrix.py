@@ -28,6 +28,7 @@ import matplotlib.pyplot as plt
 import yaml
 
 import ephys_utilities.allen_utils.allen_utils as allen_utils
+from ephys_utilities.neural_utils.unit_metrics_utils import DEFAULT_METRIC_THRESHOLDS
 
 from rastermap_psth.rastermap_utils import (
     load_cfg, N_WORKERS, MOUSE_INFO, layer_number_mapper,
@@ -40,6 +41,22 @@ from rastermap_psth.rastermap_utils import (
     order_area_groups, spikes_around_events, _bin_rates_strided,
     _get_events, _save,
 )
+
+
+def stable_unit_mask(units: pd.DataFrame) -> pd.Series:
+    """Stable units (skill ssl-valid-data): coverage_ratio >= 0.9, presence_ratio >= 0.5 and independent of probe drift
+    (the DREDge shift test fails only when |r| > 0.5 AND p < 0.01). Thresholds from DEFAULT_METRIC_THRESHOLDS.
+    A unit without a drift result is not stable. Requires the drift merge + compute_presence_coverage_metrics."""
+    need = ["coverage_ratio", "presence_ratio", "drift_abs_r", "drift_shift_test_pval"]
+    missing = [c for c in need if c not in units.columns]
+    if missing:
+        raise KeyError(f"stable_only needs columns {missing} (merge drift results + presence/coverage metrics first)")
+    th = DEFAULT_METRIC_THRESHOLDS
+    r, p = units["drift_abs_r"].astype(float), units["drift_shift_test_pval"].astype(float)
+    drift_fail = (r > th["drift_abs_r"][1]) & (p < th["drift_shift_test_pval"][0])
+    return ((units["coverage_ratio"].astype(float) >= th["coverage_ratio"][0])
+            & (units["presence_ratio"].astype(float) >= th["presence_ratio"][0])
+            & r.notna() & p.notna() & ~drift_fail)
 
 
 # ── diagnostic figures (fig0–fig4) ────────────────────────────────────────────
@@ -222,6 +239,8 @@ def run_build_feature_matrix(
     bl_txt   = "nobl" if cfg.get("baseline_removal", False) else "bl"
     merge_passive   = "merged" if cfg.get("merge_passive", False) else "unmerge"
     qc_label   = "good" if cfg["unit_quality_label"]==["good"] else "good_mua"
+    if cfg.get("stable_only", False):
+        qc_label += "_stable"
     if cfg.get('waveform_type') not in ['rsu','fsu']:
         data_dir = Path(out_root, "rastermap_clustering",
                         cfg["period"], cfg["modality"],
@@ -247,8 +266,11 @@ def run_build_feature_matrix(
 
     # ── filters ───────────────────────────────────────────────────────────────
     mouse_info = pd.read_excel(MOUSE_INFO)
-    valid_mice_rplus = mouse_info[(mouse_info['reward_group']=='R+')&(mouse_info["learning_category"].isin(["good", "moderate"]))]["mouse_id"].unique()
-    valid_mice_rminus = mouse_info[(mouse_info['reward_group']=='R-')&(mouse_info["learning_category"].isin(["good", "moderate"]))]["mouse_id"].unique()
+    learncats = cfg.get("learning_categories", ["good", "moderate"])     # "all" = every mouse (learners + non-learners)
+    in_cat = (mouse_info["learning_category"].notna() if learncats == "all"
+              else mouse_info["learning_category"].isin(learncats))
+    valid_mice_rplus = mouse_info[(mouse_info['reward_group']=='R+')&in_cat]["mouse_id"].unique()
+    valid_mice_rminus = mouse_info[(mouse_info['reward_group']=='R-')&in_cat]["mouse_id"].unique()
     #valid_mice = mouse_info[mouse_info["learning_category"].isin(["good", "moderate"])]["mouse_id"].unique()
     valid_mice = np.concatenate([valid_mice_rplus, valid_mice_rminus])
 
@@ -266,6 +288,10 @@ def run_build_feature_matrix(
         trials = assign_active_context(trials) #assigns into active_lick, active_nolick
 
     units_good = units[units.quality_label.isin(cfg["unit_quality_label"])]
+    if cfg.get("stable_only", False):
+        n0 = len(units_good)
+        units_good = units_good[stable_unit_mask(units_good)]
+        print(f"stable_only: {len(units_good)} / {n0} {qc_label} units kept", flush=True)
     all_ids    = units_good.index.tolist()
 
     st_map      = {uid: get_spike_times(units_good.loc[uid]) for uid in all_ids}
