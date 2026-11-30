@@ -248,12 +248,24 @@ CONDITIONS, COND_LABELS, COND_COLORS, COND_LABELS_MATRIX, COND_ALIGN_COLS = get_
 
 def assign_passive_context(trials: pd.DataFrame, mouse_id_col: str,
                            session_id_col: str) -> pd.DataFrame:
-    """Split context=='passive' into passive_pre/post per (mouse, session)."""
+    """Split context=='passive' into passive_pre/post per (mouse, session) with ephys_utilities get_passive_epochs
+    (rule 'mid': pre = before the session's middle trial; passive lick trials dropped). Mice without passive pre AND
+    post (keep_passive_data) and dropped passive trials get context 'passive_excluded', so no condition uses them.
+    Changed 2026-11-29 (was: first / second half of each session's passive trials, lick trials kept); feature
+    matrices built before that date used the old split."""
+    from ephys_utilities.helpers.data_utils import keep_passive_data, get_passive_epochs
     trials = trials.copy()
-    for _, grp in trials[trials["context"] == "passive"].groupby([mouse_id_col, session_id_col]):
-        mid = len(grp) // 2
-        trials.loc[grp.index[:mid], "context"] = "passive_pre"
-        trials.loc[grp.index[mid:], "context"] = "passive_post"
+    is_pas = trials["context"].astype(str) == "passive"
+    trials.loc[is_pas, "context"] = "passive_excluded"
+    keep = keep_passive_data(trials[[mouse_id_col]].rename(columns={mouse_id_col: "mouse_id"}).drop_duplicates())
+    keep = set(keep["mouse_id"])
+    for (mid, sid), sess in trials.groupby([mouse_id_col, session_id_col]):
+        if mid not in keep or not is_pas[sess.index].any():
+            continue
+        s = sess.assign(context=np.where(is_pas[sess.index], "passive", sess["context"].astype(str)))
+        pre, post = get_passive_epochs(s)
+        for ctx, ep in (("passive_pre", pre), ("passive_post", post)):
+            trials.loc[sess.index[sess["start_time"].isin(ep["start_time"]).to_numpy()], "context"] = ctx
     return trials
 
 

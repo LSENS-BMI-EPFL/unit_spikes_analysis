@@ -126,9 +126,53 @@ def _build_similarity(PCA_data: np.ndarray, sigma: float) -> np.ndarray:
 
 # TODO: sensitiviity analysis of sigma for SE
 
+# Large populations (2026-11-27): the dense float64 path needs ~5 N x N matrices (~75 GB at N = 43k) and eigsh 'SM'
+# on a dense N x N Laplacian is very slow. Above LARGE_N the same equations run on float32 row blocks of one N x N
+# matrix (same result up to float32 precision; the smallest eigenvectors of L = I - D^-1/2 S D^-1/2 are the largest
+# of D^-1/2 S D^-1/2, found with eigsh 'LA').
+LARGE_N = 15000
+_BLOCK = 2000
+
+
+def _eigsh_v0(n):
+    """fixed ARPACK start vector (2026-11-27): eigsh otherwise starts from a random vector, and the resulting 1e-5
+    differences in the embedding are enough to move a K = 100 GMM to another, equally good, solution"""
+    return np.random.default_rng(0).standard_normal(n)
+
+
+def _fix_signs(vecs):
+    """sign convention: the largest-|.| entry of each eigenvector is positive (eigenvectors are defined up to sign)"""
+    i = np.argmax(np.abs(vecs), axis=0)
+    return vecs * np.sign(vecs[i, np.arange(vecs.shape[1])])[None, :]
+
+
+def _distance_blocks(PCA_data: np.ndarray) -> np.ndarray:
+    Z = PCA_data.astype(np.float32)
+    n = len(Z)
+    sq = (Z.astype(np.float64) ** 2).sum(1).astype(np.float32)
+    D = np.empty((n, n), np.float32)
+    for i in range(0, n, _BLOCK):
+        d = sq[i:i + _BLOCK, None] + sq[None, :] - 2.0 * (Z[i:i + _BLOCK] @ Z.T)
+        np.maximum(d, 0, out=d)
+        D[i:i + _BLOCK] = np.sqrt(d)
+    np.fill_diagonal(D, 0)
+    return D
+
+
+def _mean_similarity_blocks(D: np.ndarray, sig: float) -> float:
+    n = len(D)
+    tot = sum(np.exp(-D[i:i + _BLOCK] / sig, dtype=np.float32).sum(dtype=np.float64) for i in range(0, n, _BLOCK))
+    return (tot - n) / (n * (n - 1))                     # diagonal exp(0) = 1 removed
+
+
 def tune_sigma(PCA_data: np.ndarray, target_mean: float = 0.5,
                bounds: tuple = (1e-5, 1e4)) -> float:
     n = len(PCA_data)
+    if n > LARGE_N:
+        D = _distance_blocks(PCA_data)
+        sigma = brentq(lambda s: _mean_similarity_blocks(D, s) - target_mean, *bounds, xtol=1e-6, maxiter=300)
+        print(f"  [GMM] sigma={sigma:.6f}  (target mean(S)={target_mean}; float32 blocks, N={n})")
+        return float(sigma)
     def obj(sig):
         S = _build_similarity(PCA_data, sig)
         np.fill_diagonal(S, 0.0)
@@ -154,6 +198,8 @@ def spectral_embedding(PCA_data: np.ndarray, sigma: float,
     eigvecs_full  : (N, n_spectral+1)   all eigvecs incl. trivial (for Nystrom)
     d             : (N,)                degree vector (for Nystrom normalisation)
     """
+    if len(PCA_data) > LARGE_N:
+        return _spectral_embedding_blocks(PCA_data, sigma, n_spectral)
     S   = _build_similarity(PCA_data, sigma)
     deg = S.sum(axis=1)
     d_inv_sq = np.where(deg > 0, deg ** -0.5, 0.0)
@@ -161,11 +207,32 @@ def spectral_embedding(PCA_data: np.ndarray, sigma: float,
     L      = np.eye(len(S), dtype=np.float64) - L_norm
     del S, L_norm
     k_req      = n_spectral + 1
-    vals, vecs = eigsh(L, k=k_req, which="SM", tol=1e-6)
+    vals, vecs = eigsh(L, k=k_req, which="SM", tol=1e-6, v0=_eigsh_v0(len(L)))
     order      = np.argsort(vals)
-    vals, vecs = vals[order], vecs[:, order]
+    vals, vecs = vals[order], _fix_signs(vecs[:, order])
     print(f"  [GMM] Eigenvalues (L): {np.round(vals, 5).tolist()}")
     return vecs[:, 1:], vals, vecs, deg   # spectral, eigenvalues, eigvecs_full, d
+
+
+def _spectral_embedding_blocks(PCA_data: np.ndarray, sigma: float, n_spectral: int) -> tuple:
+    """spectral_embedding for N > LARGE_N: S, D^-1/2 S D^-1/2 built in place in one float32 N x N matrix"""
+    M = _distance_blocks(PCA_data)
+    n = len(M)
+    for i in range(0, n, _BLOCK):                                   # distances -> S
+        np.divide(M[i:i + _BLOCK], -sigma, out=M[i:i + _BLOCK])
+        np.exp(M[i:i + _BLOCK], out=M[i:i + _BLOCK])
+    deg = M.sum(1, dtype=np.float64)
+    dis = np.where(deg > 0, deg ** -0.5, 0.0).astype(np.float32)
+    for i in range(0, n, _BLOCK):                                   # S -> D^-1/2 S D^-1/2
+        M[i:i + _BLOCK] *= dis[i:i + _BLOCK, None]
+        M[i:i + _BLOCK] *= dis[None, :]
+    vals, vecs = eigsh(M, k=n_spectral + 1, which="LA", tol=1e-6, v0=_eigsh_v0(n))
+    del M
+    order = np.argsort(-vals)
+    vals_L = 1.0 - vals[order]                                      # eigenvalues of L, ascending
+    vecs = _fix_signs(vecs[:, order].astype(np.float64))
+    print(f"  [GMM] Eigenvalues (L): {np.round(vals_L, 5).tolist()}  (float32 blocks, N={n})")
+    return vecs[:, 1:], vals_L, vecs, deg
 
 
 # ── Step 3b: Nystrom out-of-sample extension ──────────────────────────────────
@@ -285,15 +352,13 @@ def bayesian_active_labels(bgmm: BayesianGaussianMixture, spectral_data: np.ndar
 
 def fit_spectral_gmm(X: np.ndarray, cfg: dict,
                      out_dir: Optional[Path] = None) -> dict:
+    """same steps as run_clustering_new.run_gmm (global fit): N_PCA from the permutation test (or cfg gmm_n_pca),
+    sigma, spectral embedding, then K = cfg gmm_k if set (fixed, e.g. to compare methods) else the BIC optimum over
+    gmm_k_range. (2026-11-27: the former forced 2000 PCs for N > 2000 removed -- it crashed when the matrix has fewer
+    columns and differed from run_gmm; set gmm_n_pca to fix the number of PCs.)"""
     cfg = {**GMM_CFG_DEFAULTS, **cfg}
     n_pca              = determine_n_pca(X, cfg)
-    if X.shape[0]<2000:
-        n_pca=n_pca
-    else:
-        print('Info: setting number of PCs (GMM) too much larger than what determine_n_pca does...')
-        n_pca = 2000
-
-    X_c                = _row_center(X)
+    X_c               = _row_center(X)
     PCA_data, _pca_obj = _fit_pca(X_c, n_pca)
     sigma              = cfg.get("gmm_sigma") or tune_sigma(PCA_data)
     n_spectral         = int(cfg.get("gmm_n_spectral", 13))
@@ -304,8 +369,7 @@ def fit_spectral_gmm(X: np.ndarray, cfg: dict,
         bic_curve = (k_range, bic_vals)
     else:
         best_k = int(cfg["gmm_k"])
-    best_k = int(cfg["gmm_k"])
-    gmm        = fit_gmm(spectral, best_k, cfg)
+    gmm       = fit_gmm(spectral, best_k, cfg)
     gmm_labels = gmm.predict(spectral)
     gmm_probs  = gmm.predict_proba(spectral)
     return dict(gmm_labels=gmm_labels, gmm_probs=gmm_probs, gmm_model=gmm,

@@ -1073,7 +1073,10 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
                                        function=PUB_FUNCTION, enrichment="share", meta_style="dendrogram+strip",
                                        row_mode="cluster_mean_uniform", roc_mode="fraction",
                                        width_mm=183, height_mm=165, base_fs=7.5, title=None, matrix_cmap=None,
-                                       title_rotation=45, columns=None, witness=None):
+                                       title_rotation=45, columns=None, witness=None, col_widths=None,
+                                       show_title=True, show_legends=True, gs_box=None, aligned_keys=False,
+                                       matrix_label="Firing rate (z-score)", show_block_headers=True,
+                                       area_text_legend=False, unit_cols=None, area_text_dx=0.012):
     """Flexible publication layout. Fixed order: metaclusters (dendrogram, optional numbered strip — never a
     strip without its dendrogram) | population matrix (row_mode 'neuron' or 'cluster_mean_uniform'; side-column
     row heights follow it) | Anatomy | Function | Enrichment. anatomy / function: lists of columns (subset of
@@ -1103,11 +1106,22 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
     # witness: optional {label: pd.Series cluster -> value} (e.g. centered reward-free MMD witness per cluster);
     # each becomes an Enrichment column 'wit:<label>' with a shared diverging R- / white / R+ scale
     witness = witness or {}
+    # unit_cols (opt-in, SuppFigure3_annotated_matrix 2026-11-26): {name: dict(values=pd.Series cluster -> value,
+    # cmap, norm, ticks, ticklabels, title, extend)} -> numeric columns 'unit:<name>' in a "Units" block (after Function)
+    unit_cols = unit_cols or {}
     blocks_def = [(b, list(cs) + ([f"wit:{k}" for k in witness] if b == "Enrichment" else [])) for b, cs in PUB_BLOCKS]
-    short = {**PUB_SHORT, **{f"wit:{k}": f"Witness: {k}" for k in witness}}
+    if unit_cols:
+        i_en = [b for b, _ in blocks_def].index("Enrichment")
+        blocks_def.insert(i_en, ("Units", [f"unit:{k}" for k in unit_cols]))
+    short = {**PUB_SHORT, **{f"wit:{k}": f"Witness: {k}" for k in witness},
+             **{f"unit:{k}": v.get("title", k) for k, v in unit_cols.items()}}
     blk_of = {c: b for b, cs in blocks_def for c in cs}
     cols = list(columns) if columns is not None else pub_columns(anatomy, function, enrichment)
     cols += [f"wit:{k}" for k in witness if f"wit:{k}" not in cols]
+    if unit_cols:
+        en = [i for i, c in enumerate(cols) if blk_of.get(c) == "Enrichment"]
+        at = en[0] if en else len(cols)
+        cols[at:at] = [f"unit:{k}" for k in unit_cols if f"unit:{k}" not in cols]
     if fmk.get("stage") is not None and "stage_dot" not in cols and "reward_dot" in cols:
         cols.insert(cols.index("reward_dot") + 1, "stage_dot")              # learning+expert runs only
     if witness:
@@ -1127,9 +1141,11 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
     # widths by information content: multi-category composition columns wider, single-value columns narrow
     wmap = {"dendro": 0.9, "strip": 0.18, "matrix": 8.0, "_gap": 0.3, "_gap_wide": 0.55, "area_group": 0.8, "waveform_type": 0.2,
             "roc:modality_pref": 0.3, "reward_dot": 0.95, "stage_dot": 0.95, "fmk_dist": 0.95, "fmk_p": 0.7}
+    wmap.update(col_widths or {})                 # e.g. {"area_group": 2.0} (Fig. 3, user 2026-11-25: area group wider)
     wr = [wmap.get(p, 0.2) for p in panels]
     fig = plt.figure(figsize=(width_mm / 25.4, height_mm / 25.4), dpi=300)
-    gs = fig.add_gridspec(1, len(panels), width_ratios=wr, wspace=0.06, left=0.04, right=0.93, top=0.8, bottom=0.3)
+    box = {**dict(left=0.04, right=0.93, top=0.8, bottom=0.3), **(gs_box or {})}   # gs_box: Fig. 3 (no legends, larger)
+    gs = fig.add_gridspec(1, len(panels), width_ratios=wr, wspace=0.06, **box)
     axes = [fig.add_subplot(gs[0, i]) for i in range(len(panels))]
     ax_of = {}
     for p, a in zip(panels, axes):
@@ -1223,6 +1239,14 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
                         ax.barh((lo + hi) / 2, v, left=l0, height=(hi - lo) * 0.92, color=WAVEFORM_COLORS[w_],
                                 edgecolor="none")
                         l0 += v
+        elif p.startswith("unit:"):
+            u = unit_cols[p[5:]]
+            for lo, hi, k in blocks:
+                v = u["values"].get(k, np.nan)
+                ax.barh((lo + hi) / 2, 1, height=(hi - lo) * 0.92,
+                        color=u["cmap"](u["norm"](v)) if np.isfinite(v) else NAN_ROC_GREY, edgecolor="none")
+            if u.get("key", True):     # opt-in shared key: only the column with key=True draws it (2026-11-26)
+                keys.append((ax, u["cmap"], u["norm"], u["ticks"], u["ticklabels"], u.get("extend", "neither")))
         elif p.startswith("wit:"):
             vals = witness[p[4:]]
             for lo, hi, k in blocks:
@@ -1379,14 +1403,14 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
         bb = [t.get_window_extent(fig.canvas.get_renderer()).expanded(1.04, 1.0) for t in cond_labs]
         if not any(bb[i].overlaps(bb[i + 1]) for i in range(len(bb) - 1)):
             break
-    title_room = 0.935                                   # block headers must stay below the figure title
+    title_room = 0.935 if show_title else 0.99           # block headers must stay below the figure title
     if label_top + 0.045 > title_room:                   # tall angled titles: move the panel grid down
         gs.update(top=gs.top - (label_top + 0.045 - title_room))
         fig.canvas.draw()
         rend = fig.canvas.get_renderer()
         label_top = max(t.get_window_extent(rend).transformed(fig.transFigure.inverted()).y1
                         for p in cols for t in ax_of[p].texts)
-    for bname, bcols in blocks_def:
+    for bname, bcols in (blocks_def if show_block_headers else []):   # Fig. 3: no Anatomy / Function headers
         present = [ax_of[c] for c in cols if c in bcols]
         if not present:
             continue
@@ -1396,23 +1420,35 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
 
     # ── colour keys: matrix (horizontal, under the matrix); columns (vertical, staggered in 2 rows)
     pm = axm.get_position()
-    cax = fig.add_axes([pm.x0 + pm.width * 0.6, pm.y0 - 0.075, pm.width * 0.32, 0.013])
-    cb = fig.colorbar(im, cax=cax, orientation="horizontal")
-    cb.set_label("Firing rate (z-score)", fontsize=base_fs - 0.5, labelpad=1)
-    cb.ax.tick_params(labelsize=base_fs - 1, length=1.5, pad=1); cb.outline.set_linewidth(0.4)
-    # column keys: compact grid of small horizontal bars (3 per row) under the side columns, each titled with
-    # its column name; font = largest size at which no key text overlaps
     col_of = {id(ax_of[c]): c for c in cols}
     side = cols or ["matrix"]
     gx0 = min(ax_of[c].get_position().x0 for c in side); gx1 = max(ax_of[c].get_position().x1 for c in side)
-    ncol_k = 3
-    cell = (gx1 - gx0) / ncol_k
-    key_w, key_h, row_h = cell * 0.55, 0.007, 0.05
+    if aligned_keys:   # Fig. 3 (user 2026-11-25): every colour key on one row, same size, the matrix key first
+        mz = float(im.norm.vmax)
+        keys = [(axm, im.get_cmap(), mcolors.Normalize(-mz, mz), [-mz, 0, mz], [f"{-mz:.0f}", "0", f"{mz:.0f}"],
+                 "neither")] + keys
+        col_of[id(axm)] = "matrix"
+        short = {**short, "matrix": matrix_label}
+        ncol_k = len(keys)
+        gx0k, gx1k = pm.x0, gx1
+        cell = (gx1k - gx0k) / ncol_k
+        key_w, key_h, row_h = cell * 0.62, 0.012, 0.05
+    else:
+        cax = fig.add_axes([pm.x0 + pm.width * 0.6, pm.y0 - 0.075, pm.width * 0.32, 0.013])
+        cb = fig.colorbar(im, cax=cax, orientation="horizontal")
+        cb.set_label(matrix_label, fontsize=base_fs - 0.5, labelpad=1)
+        cb.ax.tick_params(labelsize=base_fs - 1, length=1.5, pad=1); cb.outline.set_linewidth(0.4)
+        # column keys: compact grid of small horizontal bars (3 per row) under the side columns, each titled with
+        # its column name; font = largest size at which no key text overlaps
+        ncol_k = 3
+        gx0k = gx0
+        cell = (gx1 - gx0) / ncol_k
+        key_w, key_h, row_h = cell * 0.55, 0.007, 0.05
     key_axes, key_titles = [], []
     for i, (ax, cmap, norm, ticks, tl, ext) in enumerate(keys):
         r_, c_ = divmod(i, ncol_k)
-        x0k = gx0 + c_ * cell + (cell - key_w) / 2
-        y0k = pm.y0 - 0.085 - r_ * row_h
+        x0k = gx0k + c_ * cell + (cell - key_w) / 2
+        y0k = pm.y0 - (0.115 if aligned_keys else 0.085) - r_ * row_h
         cx = fig.add_axes([x0k, y0k, key_w, key_h])
         c = fig.colorbar(matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cx, orientation="horizontal",
                          extend=ext, extendfrac=0.08)
@@ -1422,7 +1458,10 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
         lab[0].set_ha("left"); lab[-1].set_ha("right")        # end labels stay within the bar's width
         c.outline.set_linewidth(0.35)
         cname = col_of[id(ax)]
-        key_titles.append(cx.set_title(PUB_KEY_SHORT.get(cname, "Witness (centered)" if cname.startswith("wit:") else short.get(cname, cname)), pad=2))
+        ktitle = PUB_KEY_SHORT.get(cname, "Witness (centered)" if cname.startswith("wit:") else short.get(cname, cname))
+        if cname.startswith("unit:"):
+            ktitle = unit_cols[cname[5:]].get("key_title", ktitle)
+        key_titles.append(cx.set_title(ktitle, pad=2))
         key_axes.append(cx)
     for fs_ in np.arange(base_fs - 1, base_fs - 3.51, -0.25):
         texts = [t for cx in key_axes for t in cx.get_xticklabels()] + key_titles
@@ -1434,7 +1473,7 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
         if not any(bb[a].overlaps(bb[b]) for a in range(len(bb)) for b in range(a + 1, len(bb))):
             break
     y_below = pm.y0 - 0.11
-    if "area_group" in cols:
+    if "area_group" in cols and show_legends:
         handles = [Patch(facecolor=area_col[g], label=g) for g in major] + [Patch(facecolor=OTHER_AREA_COLOR, label="Other")]
         lg_area = fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(pm.x0, y_below), ncol=3,
                              fontsize=base_fs - 1.5, frameon=False, handlelength=0.9, handleheight=0.9,
@@ -1460,7 +1499,24 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
                   plt.Line2D([], [], marker="o", color=GROUP_COLORS["rminus"], ms=3, lw=0.8, label="R− (mean ± SEM)")]
     if "fmk_p" in cols:
         extra += [Patch(facecolor="0.15", label="Mann-Whitney FDR<0.05"), Patch(facecolor="0.78", label="n.s.")]
-    if extra:
+    if area_text_legend and "area_group" in cols:   # Fig. 3 (user 2026-11-25): area names in their colours, right
+        pa = ax_of[cols[-1]].get_position()
+        names = list(major) + ["Other"]
+        cols_ = [area_col[g] for g in major] + [OTHER_AREA_COLOR]
+        y0_ = pm.y1
+        dy_ = pm.height / max(len(names), 1)
+        dy_ = min(dy_, 0.028)
+        for i_, (g_, c_) in enumerate(zip(names, cols_)):
+            fig.text(pa.x1 + area_text_dx, y0_ - (i_ + 0.5) * dy_, g_, color=c_, fontsize=base_fs - 1.0, va="center",
+                     ha="left", fontweight="bold")
+        if "roc:modality_pref" in cols:                   # modality column key (categorical), under the area names
+            ym_ = y0_ - (len(names) + 1.2) * dy_
+            fig.text(pa.x1 + area_text_dx, ym_, "Modality", fontsize=base_fs - 1.0, va="center", ha="left")
+            for j_, (k_, l_) in enumerate([("whisker", "whisker-pref."), ("auditory", "auditory-pref."),
+                                           ("none", "no pref.")]):
+                fig.text(pa.x1 + area_text_dx, ym_ - (j_ + 1) * dy_, l_, color=MODALITY_COLORS[k_], fontsize=base_fs - 1.0,
+                         va="center", ha="left", fontweight="bold")
+    if extra and show_legends:
         fig.legend(handles=extra, loc="upper left", bbox_to_anchor=(pm.x0, y_below), ncol=3,
                    fontsize=base_fs - 1.5, frameon=False, handlelength=0.9, handleheight=0.9, labelspacing=0.25,
                    columnspacing=1.2)
@@ -1468,7 +1524,8 @@ def fig5_population_matrix_publication(R, roc, meta, fmk, cfg, out_path, anatomy
     left_ax = ax_of.get("dendro", axm)
     lp_ = left_ax.get_position()
     fig.text(lp_.x0 - 0.012, pm.y0 + pm.height / 2, ylab, rotation=90, ha="right", va="center", fontsize=base_fs - 0.5)
-    fig.text(0.02, 0.985, (f"{title} — " if title else "") + rows_txt, ha="left", va="top", fontsize=base_fs + 1.5)
+    if show_title:
+        fig.text(0.02, 0.985, (f"{title} — " if title else "") + rows_txt, ha="left", va="top", fontsize=base_fs + 1.5)
     rmu._save(fig, Path(out_path), dpi=600)
     plt.rcdefaults()
 

@@ -288,6 +288,10 @@ def run_build_feature_matrix(
         trials = assign_active_context(trials) #assigns into active_lick, active_nolick
 
     units_good = units[units.quality_label.isin(cfg["unit_quality_label"])]
+    if period in ("passive", "passive_active"):
+        # passive-excluded probes (e.g. AB155 imec4), ephys_utilities rule (added 2026-11-29)
+        from ephys_utilities.helpers.data_utils import keep_passive_units
+        units_good = keep_passive_units(units_good)
     if cfg.get("stable_only", False):
         n0 = len(units_good)
         units_good = units_good[stable_unit_mask(units_good)]
