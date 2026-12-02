@@ -31,7 +31,7 @@ import pandas as pd
 from scipy.stats import mannwhitneyu, ttest_ind
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent)]                       # decision/ + roc_analysis/ (roc_core, run_roc)
+sys.path[:0] = [str(HERE), str(HERE.parent / 'legacy')]            # decision/ + legacy/ (roc_core, run_roc)
 import roc_decision as D                                              # noqa: E402
 
 RES = pathlib.Path(os.environ.get('ROC_RESULTS', '/mnt/lsens-analysis/Axel_Bisi/combined_results_ks4'))

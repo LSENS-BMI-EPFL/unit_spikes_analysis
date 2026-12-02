@@ -26,7 +26,7 @@ import sys
 
 project_root = Path(__file__).resolve().parent.parent.parent
 
-project_root = Path(__file__).resolve().parent.parent
+project_root = Path(__file__).resolve().parent.parent.parent   # moved to roc_analysis/legacy/ 2026-12-02
 sys.path.append(str(project_root))
 
 import ephys_utilities.allen_utils.allen_utils as allen

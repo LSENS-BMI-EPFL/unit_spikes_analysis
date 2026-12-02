@@ -59,7 +59,7 @@ from scipy.optimize import minimize
 from scipy.stats import mannwhitneyu, ttest_ind, wilcoxon
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent)]                       # decision/ + roc_analysis/ (roc_core, run_roc)
+sys.path[:0] = [str(HERE), str(HERE.parent / 'legacy')]            # decision/ + legacy/ (roc_core, run_roc)
 import roc_core as C                                                  # noqa: E402
 import roc_decision as D                                              # noqa: E402
 import roc_decision_learning as RL                                    # noqa: E402

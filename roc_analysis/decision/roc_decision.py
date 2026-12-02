@@ -68,7 +68,7 @@ import numpy as np
 import pandas as pd
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent)]                       # decision/ + roc_analysis/ (roc_core, run_roc)
+sys.path[:0] = [str(HERE), str(HERE.parent / 'legacy')]            # decision/ + legacy/ (roc_core, run_roc)
 import roc_core as C                                                  # noqa: E402
 
 WIN = {'jaw': (-0.050, 0.0), 'lick': (-0.100, 0.0), 'early': C.WIN['post'],

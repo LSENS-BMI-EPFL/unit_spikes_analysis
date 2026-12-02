@@ -28,7 +28,7 @@ project_root = Path(__file__).resolve().parent.parent.parent
 
 #sys.path.append(str(project_root / "allen_utils"))
 #from statannotations.Annotator import Annotator
-project_root = Path(__file__).resolve().parent.parent   
+project_root = Path(__file__).resolve().parent.parent.parent   # moved to roc_analysis/legacy/ 2026-12-02
 print(project_root)
 sys.path.append(str(project_root))
 
