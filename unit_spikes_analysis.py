@@ -22,11 +22,11 @@ import argparse
 import ephys_utilities
 from ephys_utilities.helpers import data_utils, load_helpers
 from ephys_utilities.neural_utils import neural_utils, unit_metrics_utils
-from roc_analysis.roc_analysis_utils import load_roc_results
+from roc_analysis.legacy.roc_analysis_utils import load_roc_results
 
 from raster_utils import plot_rasters
 from noise_unit_detection import identify_noise_units
-from roc_analysis.roc_utils_new import compute_unit_roc
+from roc_analysis.legacy.roc_utils_new import compute_unit_roc
 from zeta_analysis.zeta_utils import compute_unit_zeta
 from task_modulation_utils import task_modulation_analysis
 from waveform_utils import plot_waveforms, classify_rsu_vs_fsu, classify_striatal_units
@@ -506,7 +506,10 @@ if __name__ == '__main__':
 
 
         if 'area_latency_rastermap' in analyses_to_do_multi:
-            run_area_latency_rastermap(unit_table, trial_table, OUTPUT_PATH)
+            # feature matrix of a build_feature_matrix run (rewritten 2026-11-27: works on saved PSTHs, per trial type and cohort)
+            fm_path = pathlib.Path(OUTPUT_PATH, 'rastermap_variants', 'v2', 'main', 'rastermap_clustering', 'passive_active',
+                                   'whisker_auditory', 'unmerge_nobl_baseline_good_mua_stable', 'feature_matrix.npz')
+            run_area_latency_rastermap(fm_path, OUTPUT_PATH)
 
         if 'single_neuron_shift_test' in analyses_to_do_multi:
             config = {'data_root': DATA_PATH} #to override default config

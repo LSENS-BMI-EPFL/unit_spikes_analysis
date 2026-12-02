@@ -17,7 +17,7 @@ from matplotlib import gridspec
 import NWB_reader_functions as nwb_reader
 
 from ephys_utilities.plotting_utils.plotting_utils import remove_bottom_right_frame
-from roc_analysis.roc_utils import filter_lick_times
+from roc_analysis.legacy.roc_utils import filter_lick_times
 
 def plot_unit_raster(unit_data, event_times_dict, align_event, results_path):
     """

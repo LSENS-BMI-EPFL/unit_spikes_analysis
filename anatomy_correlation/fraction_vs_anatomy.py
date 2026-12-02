@@ -43,7 +43,7 @@ from scipy import stats
 import ephys_utilities.allen_utils.allen_utils as allen
 import ephys_utilities.neural_utils.neural_utils as nutils
 import ephys_utilities.plotting_utils as plotting_utils
-from roc_analysis.roc_analysis_utils import load_roc_results, compute_prop_significant
+from roc_analysis.legacy.roc_analysis_utils import load_roc_results, compute_prop_significant
 
 # ── column names produced by the two merge helpers ────────────────────────────
 LIU_COL       = 'avg_ipsi_corr'      # added by merge_liu_avg_ipsi_opt

@@ -36,6 +36,8 @@ import NWB_reader_functions
 import ephys_utilities.neural_utils.neural_utils as nutils
 import ephys_utilities.allen_utils.allen_utils as allen
 
+import sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'roc_analysis' / 'legacy'))   # roc_analysis_utils
 from roc_analysis_utils import load_roc_results
 
 def keep_shared_areas(data_df, nomenclature, n_min_units=10, n_min_mice=3):
